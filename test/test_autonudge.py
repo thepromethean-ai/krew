@@ -824,6 +824,31 @@ def test_is_channel_key():
     assert not is_channel_key("dashboard:chat-1-123")
 
 
+def test_channel_prefixes_are_a_subset_of_canonical_namespaces():
+    """The nudge roster is deliberately narrower than the canonical channel
+    roster (only transports that support unattended fires), but every entry
+    must still name a real channel namespace — a transport rename that missed
+    this file would strand its loops on dashboard idle-timer semantics."""
+    from kiro_crew.messaging.link import CHANNEL_SESSION_NAMESPACES
+
+    canonical = {f"{ns}:" for ns in CHANNEL_SESSION_NAMESPACES}
+    assert set(_an._CHANNEL_KEY_PREFIXES) <= canonical
+
+
+def test_bindable_channel_keys_are_channel_classified():
+    """Every channel key binding_key_for passes through must also classify as
+    a channel key, or the armed loop would wait on turn-lifecycle hooks that
+    never fire for channel sessions."""
+    for key in ("slack:1700000000.123456", "discord:kirocrew:direct:42"):
+        assert _an.binding_key_for(key) == key
+        assert _an.is_channel_key(key)
+
+
+def test_non_nudgeable_namespaces_stay_non_bindable():
+    for key in ("cron:job-1", "hook:h-1", "subagent:s-1", "wecom:kirocrew:direct:1"):
+        assert _an.binding_key_for(key) is None
+
+
 @pytest.mark.asyncio
 async def test_channel_loop_self_rearms_after_delivered_fire(svc, monkeypatch):
     """Slack/Discord loops run on a fixed interval: the timer re-arms itself

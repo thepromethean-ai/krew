@@ -59,6 +59,11 @@ STOP_SENTINEL = "STOP"
 # dashboard turn-lifecycle hooks (notify_turn_complete / notify_user_input),
 # so they run on a fixed interval instead of an idle timer: the timer re-arms
 # itself right after every delivered fire.
+# Deliberately NARROWER than messaging.link.CHANNEL_SESSION_NAMESPACES (which
+# pins the same rule from its side): only transports that support unattended
+# nudge fires belong here, and every entry MUST name a canonical channel
+# namespace — test_autonudge pins the subset relation so a transport rename
+# cannot silently strand its loops on dashboard idle-timer semantics.
 _CHANNEL_KEY_PREFIXES = ("slack:", "discord:", "telegram:", "whatsapp:", "unified:")
 
 
