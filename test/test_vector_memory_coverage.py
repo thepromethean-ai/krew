@@ -722,6 +722,26 @@ class TestImportMemory:
         assert store.import_memory({}) == {"semantic": 0, "episodic": 0, "skipped": 0}
 
 
+class TestGetSemanticByPrefix:
+    def test_prefix_is_matched_literally(self, tmp_path: Path) -> None:
+        store = _store(tmp_path)
+        assert store.set_semantic("project.alpha", "Alpha", 0.9, "user_explicit") is None
+        assert store.set_semantic("project.beta", "Beta", 0.9, "user_explicit") is None
+        assert store.set_semantic("pref.a_b", "underscore", 0.9, "user_explicit") is None
+        assert store.set_semantic("pref.axb", "wildcard bait", 0.9, "user_explicit") is None
+
+        projects = store.get_semantic_by_prefix("project.")
+        assert [r["key"] for r in projects] == ["project.alpha", "project.beta"]
+        # "_" in the prefix must not act as a single-character LIKE wildcard.
+        assert [r["key"] for r in store.get_semantic_by_prefix("pref.a_")] == ["pref.a_b"]
+
+    def test_deleted_entries_are_excluded(self, tmp_path: Path) -> None:
+        store = _store(tmp_path)
+        assert store.set_semantic("project.alpha", "Alpha", 0.9, "user_explicit") is None
+        store.delete_semantic("project.alpha", "user_explicit")
+        assert store.get_semantic_by_prefix("project.") == []
+
+
 class TestMigrateFromMarkdown:
     """The legacy markdown/JSONL importer, driven entirely off a tmp_path home."""
 

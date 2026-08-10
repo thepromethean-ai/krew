@@ -71,6 +71,67 @@ class TestMemoryStore:
         assert "file locking" in history
 
 
+class TestActiveProjectsContext:
+    class _FakeVectorStore:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def get_semantic_by_prefix(self, prefix):
+            assert prefix == "project."
+            return list(self._rows)
+
+    def test_default_template_yields_empty(self, tmp_path):
+        store = MemoryStore(workspace=tmp_path)
+        store.init()
+        assert store.active_projects_context() == ""
+
+    def test_markdown_content_is_included(self, tmp_path):
+        store = MemoryStore(workspace=tmp_path)
+        store.write_projects("## Redwood\n- Status: rewrite in progress")
+        assert "Redwood" in store.active_projects_context()
+
+    def test_semantic_entries_are_included_without_markdown(self, tmp_path):
+        store = MemoryStore(workspace=tmp_path)
+        store.init()
+        store.vector_store = self._FakeVectorStore(
+            [{"key": "project.redwood", "value_json": '"ingestion rewrite"'}]
+        )
+        ctx = store.active_projects_context()
+        assert "redwood: ingestion rewrite" in ctx
+
+    def test_markdown_and_semantic_entries_merge(self, tmp_path):
+        store = MemoryStore(workspace=tmp_path)
+        store.write_projects("## Redwood\n- Status: rewrite in progress")
+        store.vector_store = self._FakeVectorStore(
+            [
+                {"key": "project.blue", "value_json": '"beta importer"'},
+                {"key": "project.bad", "value_json": "{not json"},
+                {"key": "project.blank", "value_json": '"  "'},
+            ]
+        )
+        ctx = store.active_projects_context()
+        assert "Redwood" in ctx
+        assert "blue: beta importer" in ctx
+        # Malformed JSON and blank values are skipped, never rendered.
+        assert "bad" not in ctx
+        assert "blank" not in ctx
+
+    def test_cap_bounds_the_result(self, tmp_path):
+        store = MemoryStore(workspace=tmp_path)
+        store.write_projects("## Redwood\n" + "- detail line\n" * 200)
+        assert len(store.active_projects_context(cap=100)) <= 100
+
+    def test_vector_store_errors_degrade_to_markdown_only(self, tmp_path):
+        class _Broken:
+            def get_semantic_by_prefix(self, prefix):
+                raise RuntimeError("db closed")
+
+        store = MemoryStore(workspace=tmp_path)
+        store.write_projects("## Redwood\n- Status: rewrite in progress")
+        store.vector_store = _Broken()
+        assert "Redwood" in store.active_projects_context()
+
+
 class TestRecentHistoryCache:
     """read_recent_history TTL cache (per-message hot path)."""
 
