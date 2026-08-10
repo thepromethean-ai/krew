@@ -220,6 +220,43 @@ def _is_descendant(folders: list[dict], *, ancestor_id: str, folder_id: str) -> 
     return False
 
 
+def resolve_folder_agent(folders: list[dict], folder_id: str) -> str:
+    """The folder's own ``default_agent``, or "" when unset or unknown.
+
+    No ancestor walk, mirroring the sidebar's ``resolveFolderAgent``
+    (utils/folderAgent.ts); the global default-agent fallback happens
+    naturally downstream when this returns "".
+    """
+    for f in folders:
+        if f.get("id") == folder_id:
+            return str(f.get("default_agent") or "")
+    return ""
+
+
+def resolve_folder_project_dir(folders: list[dict], folder_id: str) -> str:
+    """Nearest ``project_dir`` walking up the folder ancestry, or "".
+
+    Mirrors the sidebar's ``resolveFolderProjectDir`` (utils/folderAgent.ts)
+    so server-side folder inheritance and the folder "new chat" button agree
+    on which directory a nested folder's sessions belong to. Visited-set
+    guard for the same reason as ``_is_descendant``: a corrupt cycle in
+    folders.json must not hang the request.
+    """
+    by_id = {f["id"]: f for f in folders}
+    seen: set[str] = set()
+    cur: str | None = folder_id
+    while cur and cur not in seen:
+        seen.add(cur)
+        node = by_id.get(cur)
+        if node is None:
+            break
+        project_dir = str(node.get("project_dir") or "")
+        if project_dir:
+            return project_dir
+        cur = str(node.get("parent_id") or "")
+    return ""
+
+
 async def api_chat_folder_create(request: web.Request) -> web.Response:
     """POST /api/chat/folders — create a project folder."""
     state: DashboardState = request.app["state"]

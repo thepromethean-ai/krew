@@ -31,7 +31,11 @@ from kiro_crew.config.loader import (
 )
 from kiro_crew.dashboard.channel_slots import channel_slot_name, note_slot_closed
 from kiro_crew.dashboard.chat_auto_tag import maybe_auto_tag
-from kiro_crew.dashboard.chat_folders import _unhide_folder
+from kiro_crew.dashboard.chat_folders import (
+    _unhide_folder,
+    resolve_folder_agent,
+    resolve_folder_project_dir,
+)
 from kiro_crew.dashboard.chat_orchestrator import _stage_loop
 from kiro_crew.dashboard.chat_persistence import (
     _attach_variants,
@@ -868,6 +872,19 @@ async def api_chat_slot_create(request: web.Request) -> web.Response:
             {"error": "folder not found", "code": "folder_not_found"}, status=400
         )
 
+    # Folder inheritance at BIRTH, server-side so every creation path — API
+    # callers, apps, the command palette, the auto-file suggestion card — gets
+    # the same behavior as the sidebar's own "new chat in folder" button
+    # (utils/folderAgent.ts, which only that button applies). Safe against the
+    # existing-slot case: get_or_create_slot ignores `agent` for a slot that
+    # already exists, and the inherited project only fills a slot that has
+    # none.
+    inherited_project = ""
+    if folder_id:
+        if not agent:
+            agent = resolve_folder_agent(state._folders, folder_id)
+        inherited_project = resolve_folder_project_dir(state._folders, folder_id)
+
     # Resolve workspace from agent bindings
     workspace = "default"
     cfg = None
@@ -976,8 +993,18 @@ async def api_chat_slot_create(request: web.Request) -> web.Response:
         artifact_slug = body.get("artifact") if isinstance(body, dict) else None
         if isinstance(artifact_slug, str) and ARTIFACT_SLUG_RE.match(artifact_slug):
             slot._artifact = artifact_slug
-        # Default project to workspace directory so file search works out of the box
+        # Default project so file search works out of the box. The folder's
+        # (nearest-ancestor) project_dir outranks dashboard.default_project:
+        # filing into a folder is the more specific statement of what the
+        # session is about. Both are validated identically, so a folder whose
+        # directory has since been deleted falls through to the global default
+        # rather than binding a dead path.
         if not slot.project:
+            folder_proj = ""
+            if inherited_project:
+                resolved = os.path.realpath(os.path.expanduser(inherited_project))
+                if os.path.isdir(resolved) and not is_sensitive_path(resolved):
+                    folder_proj = resolved
             cfg_proj = cfg.dashboard.default_project if cfg else ""
             if isinstance(cfg_proj, str) and cfg_proj:
                 resolved = os.path.realpath(os.path.expanduser(cfg_proj))
@@ -987,7 +1014,7 @@ async def api_chat_slot_create(request: web.Request) -> web.Response:
                     cfg_proj = ""
             else:
                 cfg_proj = ""
-            slot.project = cfg_proj or default_project_dir(workspace)
+            slot.project = folder_proj or cfg_proj or default_project_dir(workspace)
         # File the slot before the coalesced broadcast, so its first appearance
         # in every client is already inside the folder.
         if folder_id:

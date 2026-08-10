@@ -17,6 +17,7 @@ only the final state would pass even with the race reintroduced.
 from __future__ import annotations
 
 import json
+import os
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -295,3 +296,142 @@ class TestCreateAppIsolation:
             )
             assert again.status == 200
         assert state._slots["s1"].folder_id == FOLDER_ID
+
+
+class TestFolderResolvers:
+    """Server-side twins of utils/folderAgent.ts — the two must agree."""
+
+    def test_agent_reads_the_folder_itself_with_no_ancestor_walk(self):
+        from kiro_crew.dashboard.chat_folders import resolve_folder_agent
+
+        folders = [
+            {"id": "p", "name": "P", "default_agent": "parent-agent"},
+            {"id": "c", "name": "C", "parent_id": "p"},
+        ]
+        assert resolve_folder_agent(folders, "p") == "parent-agent"
+        # The client resolver never walks ancestors for the agent; neither may
+        # the server, or the two creation paths would bind different agents.
+        assert resolve_folder_agent(folders, "c") == ""
+        assert resolve_folder_agent(folders, "missing") == ""
+
+    def test_project_dir_walks_to_the_nearest_ancestor(self):
+        from kiro_crew.dashboard.chat_folders import resolve_folder_project_dir
+
+        chain = [
+            {"id": "root", "name": "R", "project_dir": "/tmp/rootdir"},
+            {"id": "mid", "name": "M", "parent_id": "root", "project_dir": ""},
+            {"id": "leaf", "name": "L", "parent_id": "mid"},
+        ]
+        assert resolve_folder_project_dir(chain, "leaf") == "/tmp/rootdir"
+        assert resolve_folder_project_dir(chain, "root") == "/tmp/rootdir"
+
+    def test_project_dir_walk_survives_a_corrupt_cycle(self):
+        from kiro_crew.dashboard.chat_folders import resolve_folder_project_dir
+
+        cycle = [
+            {"id": "a", "name": "A", "parent_id": "b"},
+            {"id": "b", "name": "B", "parent_id": "a"},
+        ]
+        assert resolve_folder_project_dir(cycle, "a") == ""
+
+
+class TestFolderInheritance:
+    """Filing at birth inherits the folder's agent and project server-side,
+    so API callers, apps, and the auto-file card behave exactly like the
+    sidebar's own "new chat in folder" button."""
+
+    @pytest.mark.asyncio
+    async def test_agent_and_project_inherit_from_the_folder(self, tmp_path):
+        state = _make_state(tmp_path)
+        proj = tmp_path / "redwood"
+        proj.mkdir()
+        state._folders.append(
+            {
+                "id": "f-red",
+                "name": "Redwood",
+                "order": 1,
+                "default_agent": "designer",
+                "project_dir": str(proj),
+            }
+        )
+        async with TestClient(TestServer(_make_app(state))) as client:
+            resp = await client.post(
+                "/api/chat/slots", json={"name": "s1", "folder_id": "f-red"}
+            )
+            assert resp.status == 200
+        slot = state._slots["s1"]
+        assert slot.agent == "designer"
+        assert slot.project == os.path.realpath(str(proj))
+
+    @pytest.mark.asyncio
+    async def test_explicit_agent_is_not_overridden(self, tmp_path):
+        state = _make_state(tmp_path)
+        state._folders.append(
+            {"id": "f-red", "name": "Redwood", "order": 1, "default_agent": "designer"}
+        )
+        async with TestClient(TestServer(_make_app(state))) as client:
+            resp = await client.post(
+                "/api/chat/slots",
+                json={"name": "s1", "folder_id": "f-red", "agent": "explicit"},
+            )
+            assert resp.status == 200
+        assert state._slots["s1"].agent == "explicit"
+
+    @pytest.mark.asyncio
+    async def test_project_inherits_from_the_nearest_ancestor(self, tmp_path):
+        state = _make_state(tmp_path)
+        proj = tmp_path / "parentproj"
+        proj.mkdir()
+        state._folders.append(
+            {"id": "f-parent", "name": "Parent", "order": 1, "project_dir": str(proj)}
+        )
+        state._folders.append(
+            {"id": "f-child", "name": "Child", "order": 2, "parent_id": "f-parent"}
+        )
+        async with TestClient(TestServer(_make_app(state))) as client:
+            resp = await client.post(
+                "/api/chat/slots", json={"name": "s1", "folder_id": "f-child"}
+            )
+            assert resp.status == 200
+        assert state._slots["s1"].project == os.path.realpath(str(proj))
+
+    @pytest.mark.asyncio
+    async def test_deleted_folder_directory_falls_through(self, tmp_path):
+        """A folder whose linked directory no longer exists must not bind a
+        dead path — creation falls through to the ordinary default."""
+        state = _make_state(tmp_path)
+        gone = tmp_path / "gone"  # never created
+        state._folders.append(
+            {"id": "f-red", "name": "Redwood", "order": 1, "project_dir": str(gone)}
+        )
+        async with TestClient(TestServer(_make_app(state))) as client:
+            resp = await client.post(
+                "/api/chat/slots", json={"name": "s1", "folder_id": "f-red"}
+            )
+            assert resp.status == 200
+        slot = state._slots["s1"]
+        # In this harness both fallbacks (dashboard.default_project and the
+        # workspace directory) are unset, so the project stays empty — the
+        # assertion that matters is that the dead directory was not bound.
+        assert slot.project != str(gone)
+        assert "gone" not in slot.project
+
+    @pytest.mark.asyncio
+    async def test_existing_slot_keeps_its_agent_when_refiled(self, tmp_path):
+        """Addressing an existing name with a folder_id files it but must not
+        rebind its agent to the folder default mid-conversation."""
+        state = _make_state(tmp_path)
+        state._folders.append(
+            {"id": "f-red", "name": "Redwood", "order": 1, "default_agent": "designer"}
+        )
+        async with TestClient(TestServer(_make_app(state))) as client:
+            first = await client.post(
+                "/api/chat/slots", json={"name": "s1", "agent": "original"}
+            )
+            assert first.status == 200
+            again = await client.post(
+                "/api/chat/slots", json={"name": "s1", "folder_id": "f-red"}
+            )
+            assert again.status == 200
+        assert state._slots["s1"].agent == "original"
+        assert state._slots["s1"].folder_id == "f-red"
