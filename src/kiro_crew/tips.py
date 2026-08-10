@@ -511,9 +511,11 @@ def _build_context(state: DashboardState) -> str:
         prefs = memory.read_preferences()
         if prefs and prefs.strip() != "# User Preferences\n\n<!-- Learned from conversations -->":
             parts.append(f"## User Preferences\n{prefs[:2000]}")
-        projects = memory.read_projects()
-        if projects and projects.strip() != "# Active Projects\n\n<!-- Current work context -->":
-            parts.append(f"## Active Projects\n{projects[:3000]}")
+        # Merged view: projects.md plus live project.* semantic entries — the
+        # markdown file alone goes stale once structured memory takes over.
+        projects = memory.active_projects_context()
+        if projects:
+            parts.append(f"## Active Projects\n{projects}")
         recent_history = memory.read_recent_history(days=2)
         if recent_history:
             parts.append(f"## Recent Activity\n{recent_history[:4000]}")

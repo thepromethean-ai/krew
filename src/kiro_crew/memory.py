@@ -12,6 +12,7 @@ Structure:
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from datetime import date as _date
@@ -196,6 +197,43 @@ class MemoryStore:
             full = f"# Active Projects\n\n_Updated: {date}_\n\n{content}\n"
         self._projects_file.write_text(full, encoding="utf-8")
         self._index_file(self._projects_file, full)
+
+    def active_projects_context(self, cap: int = 3000) -> str:
+        """Project context for background personalization (suggestions, tips).
+
+        Combines the hand-editable ``projects.md`` (only when it holds real
+        content beyond the default template) with live ``project.*`` semantic
+        entries from vector memory. Once structured memory is active the
+        consolidator stops rewriting the markdown file, so the semantic
+        entries are the fresh signal and the file remains as the
+        user-editable tier.
+        """
+        sections: list[str] = []
+        md = self.read_projects().strip()
+        if md and md != _DEFAULT_PROJECTS.strip():
+            sections.append(md)
+        if self._vector_store is not None:
+            lines: list[str] = []
+            try:
+                for row in self._vector_store.get_semantic_by_prefix("project."):
+                    raw = row.get("value_json")
+                    try:
+                        value = json.loads(raw) if isinstance(raw, str) else None
+                    except ValueError:
+                        continue
+                    if value is None:
+                        continue
+                    text = value if isinstance(value, str) else json.dumps(value)
+                    text = text.strip()
+                    if not text:
+                        continue
+                    tail = str(row.get("key", ""))[len("project.") :]
+                    lines.append(f"- {tail}: {text}"[:300])
+            except Exception:
+                logger.debug("Failed to read project entries from vector memory", exc_info=True)
+            if lines:
+                sections.append("Current project facts (structured memory):\n" + "\n".join(lines))
+        return "\n\n".join(sections)[:cap]
 
     # ── Legacy read/write (used by consolidator) ──
 

@@ -653,6 +653,21 @@ class VectorMemoryStore:
         rows = self._fetch_all_locked(sql, params)
         return [dict(r) for r in rows]
 
+    def get_semantic_by_prefix(self, prefix: str) -> list[dict]:
+        """Get active semantic entries whose key starts with ``prefix``.
+
+        The prefix is matched literally — LIKE wildcards inside it are
+        escaped, so ``"pref.a_"`` cannot match ``pref.axb`` through the ``_``
+        wildcard.
+        """
+        escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        rows = self._fetch_all_locked(
+            "SELECT * FROM semantic_memory "
+            "WHERE is_deleted = 0 AND key LIKE ? ESCAPE '\\' ORDER BY key",
+            (escaped + "%",),
+        )
+        return [dict(r) for r in rows]
+
     @timed("vector", "write")
     def set_semantic(
         self,
