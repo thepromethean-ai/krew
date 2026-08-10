@@ -791,6 +791,45 @@ class TestMigrateFromMarkdown:
 
     def test_projects_md(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         home = self._home(tmp_path, monkeypatch)
+        (home / "workspace" / "memory" / "projects.md").write_text(
+            "\n".join(
+                [
+                    "# Active Projects",
+                    "",
+                    "## Redwood",
+                    "- Ticket: RW-12",
+                    "- Status: ingestion rewrite in progress",
+                    "",
+                    "## Blue Harvest",
+                    "- Next: ship the importer to the beta cohort",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        store = _store(tmp_path)
+        counts = store.migrate_from_markdown()
+
+        redwood = store.get_semantic("project.redwood")
+        blue = store.get_semantic("project.blue_harvest")
+        assert redwood is not None and json.loads(redwood["value_json"]) == "Redwood"
+        assert blue is not None and json.loads(blue["value_json"]) == "Blue Harvest"
+        # Every project keys its own entry; the old shared literal key would
+        # leave a single surviving project.
+        assert store.get_semantic("project.name") is None
+        assert counts["semantic"] == 2
+        # "Key: value" bullets beneath a heading are details, never projects.
+        assert counts["episodic"] == 3
+        rows = store.get_episodic_list(tag_filter=["redwood"])
+        assert sorted(r["text"] for r in rows) == [
+            "Status: ingestion rewrite in progress",
+            "Ticket: RW-12",
+        ]
+
+    def test_projects_md_legacy_flat_bullets(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        home = self._home(tmp_path, monkeypatch)
         oversized_name = "N" * 5000
         (home / "workspace" / "memory" / "projects.md").write_text(
             "\n".join(
@@ -809,11 +848,12 @@ class TestMigrateFromMarkdown:
         store = _store(tmp_path)
         counts = store.migrate_from_markdown()
 
-        name = store.get_semantic("project.name")
-        assert name is not None and json.loads(name["value_json"]) == "Redwood"
+        redwood = store.get_semantic("project.redwood")
+        assert redwood is not None
+        assert json.loads(redwood["value_json"]) == "Redwood: the ingestion rewrite"
         assert counts["semantic"] == 1
         assert counts["episodic"] == 1
-        # duplicate + too-short child + oversized project name
+        # duplicate + too-short child + oversized project value
         assert counts["skipped"] == 3
         rows = store.get_episodic_list(tag_filter=["redwood"])
         assert [r["text"] for r in rows] == [
