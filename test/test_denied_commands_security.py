@@ -30,9 +30,11 @@ _GOLDEN = Path(__file__).parent / "fixtures" / "denied_commands_golden.json"
 
 
 class TestCatalog:
-    def test_catalog_has_137_unique_ids(self):
-        # 130 patterns ported byte-exact from the retired agent-config
-        # deniedCommands list + 7 legacy security.py globs (secret-fetch tool
+    def test_catalog_has_pinned_unique_ids(self):
+        # This assertion is the single source of truth for the catalog size —
+        # prose must not restate the number (it goes stale silently). Core of
+        # the catalog: patterns ported byte-exact from the retired agent-config
+        # deniedCommands list plus legacy security.py globs (secret-fetch tool
         # names + boto3 underscore destructive forms) restored as regexes.
         assert len(BUILTIN_DENIED_RULES) == 139
         ids = [r.id for r in BUILTIN_DENIED_RULES]
