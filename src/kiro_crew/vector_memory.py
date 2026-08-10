@@ -2273,6 +2273,19 @@ class VectorMemoryStore:
             return ("pref.general", match.group(1).strip())
         return None
 
+    @staticmethod
+    def _project_slug(name: str) -> str:
+        """Slug a project display name into the tail of a ``project.<slug>`` key.
+
+        Returns "" when nothing key-safe survives (e.g. a purely symbolic
+        name), which callers treat as "no semantic entry for this project".
+        The result is re-stripped after truncation because a cut cannot be
+        allowed to leave a trailing "_" (the key pattern requires an
+        alphanumeric tail).
+        """
+        slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+        return slug[: _MAX_KEY_LEN - len("project.")].strip("_")
+
     def _try_embed(self, text: str) -> list[float] | None:
         """Embed text using embed_fn if available.
 
@@ -2755,16 +2768,41 @@ class VectorMemoryStore:
                     counts["skipped"] += 1
 
         # ── Projects ──
+        # Canonical shape (what the consolidator writes and the memory-graph
+        # builder parses): "## <name>" section headings with detail bullets
+        # beneath. Each project keys its own "project.<slug>" entry — a shared
+        # literal key would let every project overwrite the previous one and
+        # leave a single survivor. Very old files may instead hold flat
+        # top-level "- Name: description" bullets; those are honored only
+        # until the first heading appears, so a detail bullet like
+        # "- Ticket: X-1" under a heading is never mistaken for a new project.
         proj_path = base / "projects.md"
         if proj_path.is_file():
             current_project = ""
+            saw_heading = False
             for line in proj_path.read_text(encoding="utf-8").splitlines():
                 line = line.strip()
-                if line.startswith("- ") and ":" in line:
-                    name = line[2:].split(":")[0].strip()
-                    current_project = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
-                    key = "project.name"
-                    if self.set_semantic(key, name, 0.85, "migration") is None:
+                if line.startswith("## "):
+                    name = line[3:].strip()
+                    if not name:
+                        continue
+                    saw_heading = True
+                    current_project = self._project_slug(name)
+                    key = f"project.{current_project}"
+                    if current_project and (
+                        self.set_semantic(key, name, 0.85, "migration") is None
+                    ):
+                        counts["semantic"] += 1
+                    else:
+                        counts["skipped"] += 1
+                elif line.startswith("- ") and ":" in line and not saw_heading:
+                    text = line[2:].strip()
+                    name = text.split(":", 1)[0].strip()
+                    current_project = self._project_slug(name)
+                    key = f"project.{current_project}"
+                    if current_project and (
+                        self.set_semantic(key, text, 0.85, "migration") is None
+                    ):
                         counts["semantic"] += 1
                     else:
                         counts["skipped"] += 1

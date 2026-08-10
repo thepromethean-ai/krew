@@ -362,7 +362,7 @@ Model: `Qwen/Qwen3-Embedding-0.6B` Q8_0 GGUF (610MB). Apache-2.0 licensed. Serve
 
 Parses legacy markdown files into structured memory:
 - `preferences.md`: bullet points with `key: value` → semantic entries (confidence 0.85, source "migration"). Bare prefix keys get `.default` suffix.
-- `projects.md`: project names → `project.name` semantic entries, details → episodic
+- `projects.md`: `## <name>` section headings → one `project.<slug>` semantic entry per project (value = the name); detail bullets beneath a heading → episodic entries tagged `project` + the slug. A legacy flat file (no headings) maps each top-level `- Name: description` bullet to `project.<slug>` with the full bullet text as the value.
 - `history/*.md`: daily summaries → episodic entries (importance 0.4)
 - **Embedding during migration**: when the model file is present, the caller sets `store.embed_fn` before calling migration. Each episodic entry is embedded in-process and stored with its FAISS vector, enabling vector search immediately after migration.
 - Idempotent: re-running skips existing semantic entries (conflict resolution), episodic dedup via FAISS when available
